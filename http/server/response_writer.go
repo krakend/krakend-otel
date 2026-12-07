@@ -15,6 +15,7 @@ type TrackingResponseWriter struct {
 	flusher        http.Flusher
 	hijacker       http.Hijacker
 	hijackCallback func(net.Conn, error) (net.Conn, error)
+	wroteHeader    bool
 }
 
 func (w *TrackingResponseWriter) gatherHeaders() {
@@ -38,8 +39,20 @@ func (w *TrackingResponseWriter) Header() http.Header {
 	return w.rw.Header()
 }
 
+// headerWritten records whether the client was still connected when the response
+// header was written. The request context is only canceled before the end of the
+// handler when the client closes the connection.
+func (w *TrackingResponseWriter) headerWritten() {
+	if w.wroteHeader {
+		return
+	}
+	w.wroteHeader = true
+	w.track.statusSent = w.track.ctx.Err() == nil
+}
+
 func (w *TrackingResponseWriter) Write(b []byte) (int, error) {
 	w.gatherHeaders()
+	w.headerWritten()
 	nBytes, e := w.rw.Write(b)
 	if e != nil {
 		w.track.writeErrs = append(w.track.writeErrs, e)
@@ -51,6 +64,7 @@ func (w *TrackingResponseWriter) Write(b []byte) (int, error) {
 func (w *TrackingResponseWriter) WriteHeader(statusCode int) {
 	w.gatherHeaders()
 	w.track.responseStatus = statusCode
+	w.headerWritten()
 	w.rw.WriteHeader(statusCode)
 }
 
@@ -77,6 +91,7 @@ func (w *TrackingResponseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 }
 
 func (w *TrackingResponseWriter) Flush() {
+	w.headerWritten()
 	if w.flusher != nil {
 		w.flusher.Flush()
 	}
