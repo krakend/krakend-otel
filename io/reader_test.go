@@ -315,7 +315,8 @@ func TestReader_noread(t *testing.T) {
 	}
 }
 
-func TestCancelAwareInstrumentedReaderFactory(t *testing.T) {
+// the table checks both the span and the metrics of every case
+func TestCancelAwareInstrumentedReaderFactory(t *testing.T) { // skipcq: GO-R1005
 	for name, tc := range map[string]struct {
 		cancelAware  bool
 		readErr      error
