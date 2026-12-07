@@ -62,19 +62,19 @@ func TestMiddlewareTracer_end(t *testing.T) {
 
 			spans := spanRecorder.Ended()
 			if len(spans) != 1 {
-				t.Fatalf("unexpected number of spans: %d", len(spans))
+				t.Fatalf("have %d spans, want 1", len(spans))
 			}
 			attrs := attribute.NewSet(spans[0].Attributes()...)
 			status, ok := attrs.Value("http.response.status_code")
 			if ok != tc.wantStatus {
-				t.Errorf("unexpected presence of the status code: %v", ok)
+				t.Errorf("have status code %v, want %v", ok, tc.wantStatus)
 			}
 			if ok && status.AsInt64() != 500 {
-				t.Errorf("unexpected status code: %d", status.AsInt64())
+				t.Errorf("have status code %d, want 500", status.AsInt64())
 			}
 			canceled, _ := attrs.Value("canceled")
 			if canceled.AsBool() != tc.wantCanceled {
-				t.Errorf("unexpected canceled attribute: %v", canceled.AsBool())
+				t.Errorf("have canceled attribute %v, want %v", canceled.AsBool(), tc.wantCanceled)
 			}
 		})
 	}

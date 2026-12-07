@@ -57,15 +57,15 @@ func TestTransportTraces_endCanceled(t *testing.T) {
 
 			spans := spanRecorder.Ended()
 			if len(spans) != 1 {
-				t.Fatalf("unexpected number of spans: %d", len(spans))
+				t.Fatalf("have %d spans, want 1", len(spans))
 			}
 			if code := spans[0].Status().Code; code != tc.wantStatus {
-				t.Errorf("unexpected span status: %s", code)
+				t.Errorf("have span status %s, want %s", code, tc.wantStatus)
 			}
 			attrs := attribute.NewSet(spans[0].Attributes()...)
 			canceled, _ := attrs.Value("canceled")
 			if canceled.AsBool() != tc.wantCanceled {
-				t.Errorf("unexpected canceled attribute: %v", canceled.AsBool())
+				t.Errorf("have canceled attribute %v, want %v", canceled.AsBool(), tc.wantCanceled)
 			}
 		})
 	}

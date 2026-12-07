@@ -41,6 +41,8 @@ type instruments struct {
 	// critical path
 	metricAttributeSetOpt          metric.MeasurementOption
 	metricAttributeSetWithErrorOpt metric.MeasurementOption
+	// used instead of the error one for canceled operations when reportCanceled is set
+	metricAttributeSetCanceledOpt metric.MeasurementOption
 }
 
 // newInstruments holds the information for an i/o operation, no mater
@@ -100,9 +102,13 @@ func newInstruments(prefix string,
 	metricAttrsWithErr := make([]attribute.KeyValue, l+1)
 	copy(metricAttrsWithErr, metricFixedAttrs)
 	metricAttrsWithErr[l] = attribute.String("error", "true")
+	metricAttrsCanceled := make([]attribute.KeyValue, l+1)
+	copy(metricAttrsCanceled, metricFixedAttrs)
+	metricAttrsCanceled[l] = attribute.String("canceled", "true")
 
 	attrSet := attribute.NewSet(metricFixedAttrs...)
 	attrSetWithErr := attribute.NewSet(metricAttrsWithErr...)
+	attrSetCanceled := attribute.NewSet(metricAttrsCanceled...)
 
 	if tracer == nil {
 		tracer = nooptrace.NewTracerProvider().Tracer("read-tracer")
@@ -122,5 +128,6 @@ func newInstruments(prefix string,
 		traceName:                      prefix + "tracker",
 		metricAttributeSetOpt:          metric.WithAttributeSet(attrSet),
 		metricAttributeSetWithErrorOpt: metric.WithAttributeSet(attrSetWithErr),
+		metricAttributeSetCanceledOpt:  metric.WithAttributeSet(attrSetCanceled),
 	}
 }

@@ -92,11 +92,10 @@ func (t *tracesHTTP) end(tr *tracking) {
 	tr.span.SetAttributes(
 		semconv.HTTPRoute(tr.EndpointPattern()),
 		semconv.HTTPResponseBodySize(tr.responseSize),
+		tr.statusAttr(),
 	)
-	if tr.clientDisconnected {
+	if tr.lostClientAfterStatus() {
 		tr.span.SetAttributes(clientDisconnectedAttr)
-	} else {
-		tr.span.SetAttributes(semconv.HTTPResponseStatusCode(tr.responseStatus))
 	}
 	tr.span.SetAttributes(tr.tracesStaticAttrs...)
 

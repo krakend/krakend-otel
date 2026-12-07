@@ -57,10 +57,11 @@ func (t *ioTracking) end(err error) {
 
 	var metricAttrOpts metric.MeasurementOption // <- we can move this to the instr parte
 	if t.gotError != nil {
-		metricAttrOpts = t.instr.metricAttributeSetWithErrorOpt
 		if t.instr.reportCanceled && t.ctx.Err() == context.Canceled {
+			metricAttrOpts = t.instr.metricAttributeSetCanceledOpt
 			t.span.SetAttributes(attribute.Bool("canceled", true))
 		} else {
+			metricAttrOpts = t.instr.metricAttributeSetWithErrorOpt
 			t.span.RecordError(t.gotError)
 			t.span.SetStatus(codes.Error, t.gotError.Error())
 		}

@@ -20,6 +20,7 @@ import (
 type clientDisconnectTest struct {
 	reportClientDisconnects bool
 	clientGone              bool
+	leaveAfterStatus        bool
 	wantStatus              bool
 	wantErrorType           bool
 	wantSpanStatus          codes.Code
@@ -34,6 +35,14 @@ func TestTrackingHandler_clientDisconnect(t *testing.T) {
 		"enabled, client gone": {
 			reportClientDisconnects: true, clientGone: true,
 			wantStatus: false, wantErrorType: true, wantSpanStatus: codes.Unset,
+		},
+		"enabled, client gone after the status code": {
+			reportClientDisconnects: true, leaveAfterStatus: true,
+			wantStatus: true, wantErrorType: true, wantSpanStatus: codes.Unset,
+		},
+		"disabled, client gone after the status code": {
+			reportClientDisconnects: false, leaveAfterStatus: true,
+			wantStatus: true, wantErrorType: false, wantSpanStatus: codes.Ok,
 		},
 		"enabled, client still there": {
 			reportClientDisconnects: true, clientGone: false,
@@ -53,9 +62,18 @@ func (tc clientDisconnectTest) run(t *testing.T) {
 	metricReader := sdkmetric.NewManualReader()
 	meter := sdkmetric.NewMeterProvider(sdkmetric.WithReader(metricReader)).Meter("test")
 
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if tc.clientGone {
+		cancel()
+	}
+
 	h := &trackingHandler{
 		next: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusInternalServerError)
+			if tc.leaveAfterStatus {
+				cancel()
+			}
 		}),
 		metrics:                 newMetricsHTTP(meter, nil, ""),
 		traces:                  newTracesHTTP(tracer, nil, false, nil, nil),
@@ -63,11 +81,6 @@ func (tc clientDisconnectTest) run(t *testing.T) {
 		reportClientDisconnects: tc.reportClientDisconnects,
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	if tc.clientGone {
-		cancel()
-	}
 	req := httptest.NewRequest(http.MethodGet, "/foo", http.NoBody).WithContext(ctx)
 	h.ServeHTTP(httptest.NewRecorder(), req)
 
@@ -83,7 +96,7 @@ func (tc clientDisconnectTest) run(t *testing.T) {
 			}
 			dps := m.Data.(metricdata.Histogram[float64]).DataPoints
 			if len(dps) != 1 {
-				t.Fatalf("unexpected number of data points: %d", len(dps))
+				t.Fatalf("have %d data points, want 1", len(dps))
 			}
 			metricAttrs = &dps[0].Attributes
 		}
@@ -95,12 +108,12 @@ func (tc clientDisconnectTest) run(t *testing.T) {
 
 	spans := spanRecorder.Ended()
 	if len(spans) != 1 {
-		t.Fatalf("unexpected number of spans: %d", len(spans))
+		t.Fatalf("have %d spans, want 1", len(spans))
 	}
 	spanAttrs := attribute.NewSet(spans[0].Attributes()...)
 	tc.checkAttrs(t, "span", spanAttrs.Value)
 	if code := spans[0].Status().Code; code != tc.wantSpanStatus {
-		t.Errorf("unexpected span status: %s", code)
+		t.Errorf("have span status %s, want %s", code, tc.wantSpanStatus)
 	}
 }
 
@@ -108,16 +121,16 @@ func (tc clientDisconnectTest) checkAttrs(t *testing.T, kind string, get func(at
 	t.Helper()
 	status, hasStatus := get("http.response.status_code")
 	if hasStatus != tc.wantStatus {
-		t.Errorf("%s: unexpected presence of the status code: %v", kind, hasStatus)
+		t.Errorf("%s: have status code %v, want %v", kind, hasStatus, tc.wantStatus)
 	}
 	if hasStatus && status.AsInt64() != http.StatusInternalServerError {
-		t.Errorf("%s: unexpected status code: %d", kind, status.AsInt64())
+		t.Errorf("%s: have status code %d, want %d", kind, status.AsInt64(), http.StatusInternalServerError)
 	}
 	errType, hasErrType := get("error.type")
 	if hasErrType != tc.wantErrorType {
-		t.Errorf("%s: unexpected presence of the error type: %v", kind, hasErrType)
+		t.Errorf("%s: have error type %v, want %v", kind, hasErrType, tc.wantErrorType)
 	}
 	if hasErrType && errType.AsString() != "client_disconnected" {
-		t.Errorf("%s: unexpected error type: %s", kind, errType.AsString())
+		t.Errorf("%s: have error type %q, want %q", kind, errType.AsString(), "client_disconnected")
 	}
 }

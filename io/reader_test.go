@@ -3,6 +3,8 @@ package otelio
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"testing"
 	"testing/iotest"
@@ -310,5 +312,93 @@ func TestReader_noread(t *testing.T) {
 			t.Errorf("%d -> %#v", idx, sm)
 		}
 		return
+	}
+}
+
+func TestCancelAwareInstrumentedReaderFactory(t *testing.T) {
+	for name, tc := range map[string]struct {
+		cancelAware  bool
+		readErr      error
+		ctxCanceled  bool
+		wantStatus   codes.Code
+		wantCanceled bool
+		wantError    bool
+	}{
+		"plain factory, canceled": {
+			cancelAware: false, readErr: context.Canceled, ctxCanceled: true,
+			wantStatus: codes.Error, wantCanceled: false, wantError: true,
+		},
+		"cancel aware, canceled": {
+			cancelAware: true, readErr: fmt.Errorf("read: %w", context.Canceled), ctxCanceled: true,
+			wantStatus: codes.Unset, wantCanceled: true, wantError: false,
+		},
+		"cancel aware, other error": {
+			cancelAware: true, readErr: errors.New("boom"),
+			wantStatus: codes.Error, wantCanceled: false, wantError: true,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			spanRecorder := sdktracetest.NewSpanRecorder()
+			tracer := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spanRecorder)).Tracer("test")
+			metricReader := sdkmetric.NewManualReader()
+			meter := sdkmetric.NewMeterProvider(sdkmetric.WithReader(metricReader)).Meter("test")
+
+			factory := NewInstrumentedReaderFactory
+			if tc.cancelAware {
+				factory = NewCancelAwareInstrumentedReaderFactory
+			}
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if tc.ctxCanceled {
+				cancel()
+			}
+			reader := factory("", nil, nil, tracer, meter)(iotest.ErrReader(tc.readErr), ctx)
+			if _, err := io.ReadAll(reader); err == nil {
+				t.Fatal("have no read error, want one")
+			}
+
+			spans := spanRecorder.Ended()
+			if len(spans) != 1 {
+				t.Fatalf("have %d spans, want 1", len(spans))
+			}
+			if code := spans[0].Status().Code; code != tc.wantStatus {
+				t.Errorf("have span status %s, want %s", code, tc.wantStatus)
+			}
+			spanAttrs := attribute.NewSet(spans[0].Attributes()...)
+			canceled, _ := spanAttrs.Value("canceled")
+			if canceled.AsBool() != tc.wantCanceled {
+				t.Errorf("have span canceled attribute %v, want %v", canceled.AsBool(), tc.wantCanceled)
+			}
+
+			var rm metricdata.ResourceMetrics
+			if err := metricReader.Collect(context.Background(), &rm); err != nil {
+				t.Fatal(err)
+			}
+			var metricAttrs *attribute.Set
+			for _, sm := range rm.ScopeMetrics {
+				for _, m := range sm.Metrics {
+					if m.Name != "read.size" {
+						continue
+					}
+					dps := m.Data.(metricdata.Sum[int64]).DataPoints
+					if len(dps) != 1 {
+						t.Fatalf("have %d data points, want 1", len(dps))
+					}
+					metricAttrs = &dps[0].Attributes
+				}
+			}
+			if metricAttrs == nil {
+				t.Fatal("read.size not reported")
+			}
+			_, hasErr := metricAttrs.Value("error")
+			if hasErr != tc.wantError {
+				t.Errorf("have metric error attribute %v, want %v", hasErr, tc.wantError)
+			}
+			_, hasCanceled := metricAttrs.Value("canceled")
+			if hasCanceled != tc.wantCanceled {
+				t.Errorf("have metric canceled attribute %v, want %v", hasCanceled, tc.wantCanceled)
+			}
+		})
 	}
 }

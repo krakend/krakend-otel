@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
+	semconv "go.opentelemetry.io/otel/semconv/v1.21.0"
 	v127 "go.opentelemetry.io/otel/semconv/v1.27.0"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -37,6 +38,9 @@ type tracking struct {
 	endpointPattern    string
 	isHijacked         bool
 	clientDisconnected bool
+	// statusSent tells whether the status code was written while the client was
+	// still connected, as in a streaming response that loses its client
+	statusSent         bool
 	metricsStaticAttrs []attribute.KeyValue
 	tracesStaticAttrs  []attribute.KeyValue
 	hijackedErr        error
@@ -50,6 +54,22 @@ func (t *tracking) EndpointPattern() string {
 		return "Upgraded Connection"
 	}
 	return strconv.Itoa(t.responseStatus) + " " + http.StatusText(t.responseStatus)
+}
+
+// statusAttr returns the attribute that tells how the request ended: the response
+// status code, or the client disconnection when the client left before the status
+// code was sent
+func (t *tracking) statusAttr() attribute.KeyValue {
+	if t.clientDisconnected && !t.statusSent {
+		return clientDisconnectedAttr
+	}
+	return semconv.HTTPResponseStatusCode(t.responseStatus)
+}
+
+// lostClientAfterStatus tells whether the client left after the status code was
+// sent, so the status code is reported together with the client disconnection
+func (t *tracking) lostClientAfterStatus() bool {
+	return t.clientDisconnected && t.statusSent
 }
 
 func (t *tracking) MetricsStaticAttributes() []attribute.KeyValue {
