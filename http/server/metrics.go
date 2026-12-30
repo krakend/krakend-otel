@@ -81,7 +81,10 @@ func (m *metricsHTTP) report(t *tracking, r *http.Request) {
 		semconv.HTTPRequestMethodKey.String(validMethod(r)), // required attribute
 		semconv.URLScheme(urlScheme),                        // required attribute
 		semconv.HTTPRoute(t.EndpointPattern()),              // required if available
-		semconv.HTTPResponseStatusCode(t.responseStatus))    // required if was sent
+		t.statusAttr())                                      // the status code is required if it was sent
+	if t.lostClientAfterStatus() {
+		dynAttrs = append(dynAttrs, clientDisconnectedAttr)
+	}
 	dynAttrsOpts := metric.WithAttributes(dynAttrs...)
 
 	m.latency.Record(t.ctx, t.latencyInSecs, m.fixedAttrsOpts, dynAttrsOpts)
